@@ -26,7 +26,7 @@ class PqCorpusTests(unittest.TestCase):
             self.assertEqual(row[8], [d.hex() for d in vector["signature_digests"]])
 
     def test_every_input_is_signed(self):
-        for vector, (name, legacy_inputs, pq_inputs) in zip(check.corpus(), check.VECTORS):
+        for vector, (name, legacy_inputs, pq_inputs, *_) in zip(check.corpus(), check.VECTORS):
             with self.subTest(vector=name):
                 labels = vector["signature_labels"].split(";") if legacy_inputs + pq_inputs else []
                 self.assertEqual(
@@ -35,6 +35,29 @@ class PqCorpusTests(unittest.TestCase):
                     + [f"pq {j}" for j in range(pq_inputs)],
                 )
                 self.assertEqual(len(vector["signature_digests"]), len(labels))
+
+    def test_every_signature_digest_commits_to_the_pq_coins_spent(self):
+        """Another value or commitment for a spent PQ coin, or the coins' values swapped,
+        changes the digest of every legacy and PQ input of the mixed vector (S.4b)."""
+        mixed = check.corpus()[1]
+        self.assertEqual(mixed["name"], "MIXED")
+        oracle = check.load_oracle()
+        _, _, info = oracle.digests(mixed["tx"])
+        payloads = dict((t, p) for t, _, p in info["effects"])
+        inputs, _, pq, _, _, _ = oracle.transparent_effects(payloads[0])
+        (value, fmt, scheme, commitment), other = check.PQ_COINS
+        for changed in [
+            [(value + 1, fmt, scheme, commitment), other],
+            [(value, fmt, scheme, bytes([0x55]) * 32), other],
+            [(other[0], fmt, scheme, commitment), (value,) + other[1:]],
+        ]:
+            with self.subTest(coins=changed):
+                _, digests = check.signature_digests(
+                    mixed["txid"], inputs, pq, mixed["amounts"], mixed["script_pubkeys"],
+                    changed,
+                )
+                for got, honest in zip(digests, mixed["signature_digests"]):
+                    self.assertNotEqual(got, honest)
 
     def test_a_changed_reference_is_refused(self):
         original = Path.read_bytes

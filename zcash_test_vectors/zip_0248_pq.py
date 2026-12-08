@@ -27,13 +27,14 @@ REFERENCE_HASHES = {
 LEGACY_COIN = (1_000, b"\x51")
 PQ_COINS = [(700, 0, 1, bytes([0x33]) * 32), (800, 0, 1, bytes([0x44]) * 32)]
 
-# Each vector: its name in `pq_vectors.rs` and how many legacy and PQ inputs it has.
+# Each vector: its name in `pq_vectors.rs`, how many legacy and PQ inputs it has, and the
+# names of its pinned legacy and PQ signature digests.
 VECTORS = [
-    ("LEGACY", 1, 0),
-    ("MIXED", 1, 2),
-    ("PQ_ONLY", 0, 2),
-    ("PQ_OUTPUTS", 1, 0),
-    ("COINBASE", 0, 0),
+    ("LEGACY", 1, 0, "LEGACY_SIGHASHES", None),
+    ("MIXED", 1, 2, "MIXED_LEGACY_SIGHASHES", "PQ_SIGHASHES"),
+    ("PQ_ONLY", 0, 2, None, "PQ_ONLY_SIGHASHES"),
+    ("PQ_OUTPUTS", 1, 0, "PQ_OUTPUTS_SIGHASHES", None),
+    ("COINBASE", 0, 0, None, None),
 ]
 
 
@@ -76,7 +77,7 @@ def corpus():
     if names != {name for name, *_ in VECTORS}:
         raise ValueError(f"unexpected vectors {sorted(names)}")
     result = []
-    for name, legacy_inputs, pq_inputs in VECTORS:
+    for name, legacy_inputs, pq_inputs, legacy_names, pq_names in VECTORS:
         tx = bytes.fromhex(values[f"{name}_TX"])
         txid, auth, info = oracle.digests(tx)
         if txid.hex() != values[f"{name}_TXID"]:
@@ -94,6 +95,15 @@ def corpus():
         scripts = [LEGACY_COIN[1]] * legacy_inputs
         coins = PQ_COINS[:pq_inputs]
         labels, digests = signature_digests(txid, inputs, pq, amounts, scripts, coins)
+        # This repository's digests must equal the reference's pinned digests and its
+        # oracle's.
+        pinned = [d for names in (legacy_names, pq_names) if names for d in values[names]]
+        oracle_digests = (
+            oracle.legacy_signature_digests(tx, amounts, scripts, coins)
+            + oracle.pq_signature_digests(tx, amounts, scripts, coins)
+        ) if legacy_inputs + pq_inputs else []
+        if [d.hex() for d in digests] != pinned or digests != oracle_digests:
+            raise ValueError(f"{name}: signature digests")
         result.append({
             "name": name, "tx": tx, "txid": txid, "auth_digest": auth,
             "amounts": amounts, "script_pubkeys": scripts,
@@ -114,7 +124,7 @@ def signature_digests(txid, inputs, pq_inputs, amounts, scripts, coins):
         (f"pq {j}", 0, zip_0248.pq_context(prevout, coin, seq, j))
         for j, ((prevout, seq), coin) in enumerate(zip(pq_inputs, coins))
     ]
-    nodes = zip_0248.signature_vectors(txid, amounts, scripts, contexts)
+    nodes = zip_0248.signature_vectors(txid, amounts, scripts, contexts, coins)
     labels = [label for label, _, _ in contexts]
     return labels, [nodes[label] for label in labels]
 

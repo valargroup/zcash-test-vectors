@@ -125,6 +125,30 @@ class Zip248VectorsTests(unittest.TestCase):
         )
         self.assertEqual(len(context), 16 + 36 + 42 + 4 + 2)
 
+    def test_signature_digests_commit_to_the_spent_pq_coins(self):
+        coins = [(700, 0, 1, vectors.repeat(0x33)), (800, 0, 1, vectors.repeat(0x44))]
+        self.assertEqual(
+            vectors.pq_spent_outputs(coins),
+            vectors.h(b"ZTxPqSpentOutHsh", b"".join(vectors.pq_coin(*c) for c in coins)),
+        )
+        # The empty value given by zcash/zips#1518.
+        self.assertEqual(
+            vectors.pq_spent_outputs([]).hex(),
+            "a75ca9c4c29a38765ce37eeae16602daa650c1b1e89c2b08373602761da37aa9",
+        )
+        txid = vectors.repeat(0x01)
+        context = [("binding", 2, b"")]
+        with_coins = vectors.signature_vectors(txid, [], [], context, coins)["binding"]
+        self.assertEqual(
+            with_coins,
+            vectors.h(
+                b"ZcashSigHash_v7_",
+                b"\x00" + txid + vectors.h(b"ZTxTrAmountsHash") + vectors.h(b"ZTxTrScriptsHash")
+                + vectors.pq_spent_outputs(coins) + b"\x02\x00",
+            ),
+        )
+        self.assertNotEqual(with_coins, vectors.signature_vectors(txid, [], [], context)["binding"])
+
     def test_pq_auth_digest_follows_the_legacy_inputs(self):
         expected = vectors.h(
             b"ZTxAuthTransHash",
@@ -147,7 +171,7 @@ class Zip248VectorsTests(unittest.TestCase):
 
     def test_named_output_inventory(self):
         nodes = vectors.checked_nodes(vectors.generate())
-        self.assertEqual(len(nodes), 169)
+        self.assertEqual(len(nodes), 170)
         self.assertEqual(len({node["name"] for node in nodes}), len(nodes))
         self.assertTrue(all(len(node["digest"]) == vectors.HASH_SIZE for node in nodes))
         frozen = json.loads((Path(vectors.__file__).parent.parent /

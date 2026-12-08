@@ -283,13 +283,21 @@ def coinbase(signals=(), deposits=((0, 31_250_000),)):
     return h(b"ZTxIdCoinbasHash", preimage)
 
 
-def signature_vectors(txid, values, scripts, contexts):
-    """S.1–S.7; txid is a raw digest, not display-byte-reversed hex."""
+def pq_spent_outputs(coins):
+    """S.4b: the spent PQ coins in PQ input order, without a count prefix."""
+    return h(b"ZTxPqSpentOutHsh", b"".join(pq_coin(*coin) for coin in coins))
+
+
+def signature_vectors(txid, values, scripts, contexts, pq_coins=()):
+    """S.1–S.7, with S.4b after S.4; txid is a raw digest, not display-byte-reversed
+    hex. `pq_coins` are the coins the PQ inputs spend, as (value, format, scheme,
+    commitment)."""
     amounts = h(b"ZTxTrAmountsHash", b"".join(le(v, 8, signed=True) for v in values))
     scriptkeys = h(b"ZTxTrScriptsHash", b"".join(vector(s) for s in scripts))
+    pq_spent = pq_spent_outputs(pq_coins)
     nodes = {"txid-input": txid, "amounts": amounts, "scriptpubkeys": scriptkeys}
     for name, kind, context in contexts:
-        preimage = b"\x00" + txid + amounts + scriptkeys
+        preimage = b"\x00" + txid + amounts + scriptkeys + pq_spent
         preimage += compact_size(kind) + compact_size(0) + context
         nodes[name] = h(b"ZcashSigHash_v7_", preimage)
     return nodes
@@ -438,7 +446,10 @@ def generate():
            transparent_effects([], [], lock_time=2_999_990,
                                pq_inputs=pq_inputs[:1], pq_outputs=pq_outputs[:1]),
            transparent_auth([], [b"\x71\x72"]))
-    fixtures["empty-pq-lists"] = {"pq-effects": pq_effects([], [])}
+    fixtures["empty-pq-lists"] = {
+        "pq-effects": pq_effects([], []),
+        "pq-spent-outputs": pq_spent_outputs([]),
+    }
     fixtures["multi-bundle"] = transaction(
         [(0, 0, -1000), (2, 0, -1), (3, 0, 1), (5, 0, -1)],
         [
@@ -538,6 +549,7 @@ PREIMAGE_EXPECTED = {
     "multi-bundle.txid": "ffada85b2084545b63ca8fa402bc81933b90b043997fc1dbd05ca1c05f90fa7d",
     "multi-bundle.auth": "634a2eccb48cfd2992cf12a1ff6c4e77983fa9e025bd81c12ff9ec1af889a5bd",
     "empty-pq-lists.pq-effects": "454212529eb8d49edf5fe3c9fcb451054459502ccf3f5b9cc94a9129ddb33740",
+    "empty-pq-lists.pq-spent-outputs": "a75ca9c4c29a38765ce37eeae16602daa650c1b1e89c2b08373602761da37aa9",
     "transparent-pq.pq-effects": "4b1b095792af73002dfa239d9943e806a3e8ac9de36d1142dc60968a42573ebd",
     "transparent-pq.effects-leaf": "666b0bcac903d0a7cf6af1e56beb1b01824bdbdaff5ea3c9d6cc9e096b2f943a",
     "transparent-pq.auth-leaf": "f7861df671baae074dab23bcb01ab0b22acf1817102a82b112167c6ed7297799",
@@ -547,34 +559,34 @@ PREIMAGE_EXPECTED = {
     "transparent-pq-only.auth-leaf": "c301bef1e8bd2b6d90dc7a4320d58ebd93a1ea1a69619664256e2e096d43704a",
     "transparent-pq-only.txid": "0fc73cfffea6597083bb746bb6ef17d14aea2c4a475d99a5fa7a620e100d2b44",
     "transparent-pq-only.auth": "32165153e9db3357ae72be34f9f6151df761ed236bc702d5539d6078628dadb3",
-    "signature-no-inputs.sapling-binding": "3a45b4ca0592fc9f7b65151b4521f67cba6c7949408d3f547220acdaf892a3c7",
-    "signature-no-inputs.ironwood-binding": "138d5de580d974f32ba38f358f9c708f45502fb1a575a7d23107e7a827dcf5a0",
-    "signature-encoding.transparent-0": "3695f961745adaf82f0b0dfc4b9c282ae2148d27a43ad63003f488225effbd40",
-    "signature-encoding.transparent-1": "4082105cfc1eda3f23acd7b2c54ce84d1159c032ce7ba7c409176558b0f824cb",
-    "signature-encoding.sapling-spend-0": "85f7fc6007537274b51b00f2aaa6887fde964b58ee279a73d5c89bf2ebb755c2",
-    "signature-encoding.sapling-spend-1": "ec81091021f9fa2ffc10b6d3194078419fe756774dab1bb37899d1a6c137498f",
-    "signature-encoding.sapling-binding": "6b8fde01db6dabf35c9f21c0762fc0f8f0e363a64ebee1474b2a780f6eb64428",
-    "signature-encoding.orchard-action-0": "1bb8456767f3082088a66ade45a2e76c8d33b3c71ada36c558db4e66e086f3dc",
-    "signature-encoding.orchard-action-1": "9f3697450a503ca8fa095f5aab370b63f34e32217853b946887e6bd8d4854f08",
-    "signature-encoding.orchard-binding": "63050956ed2a310720ab963435975bdd0173d73ea0990742b56f3c499539614b",
-    "signature-encoding.ironwood-action-0": "8726de9136e40158f6776819c9eb46ea85948ae1c4626cf7bb35dd7573c7aed7",
-    "signature-encoding.ironwood-action-1": "640314dac2b57459e621cf16c08b333650193ddee0c73f3f79285bf8292761b5",
-    "signature-encoding.ironwood-binding": "ca47f2a2b638fb271a83332df29857ffd419c93bf63247c44240bef2614e3e18",
+    "signature-no-inputs.sapling-binding": "b10649e71abb9ffab4d39a42f38f8f70e4825d28d4bb006787892659f31547cc",
+    "signature-no-inputs.ironwood-binding": "ae49c13b75b149ec95aa29c401579a9c488d6627ef14d0ec694b8c212ce534b9",
+    "signature-encoding.transparent-0": "c9f2641f157234b23df2154179f683fda45ac94356f5723499c772907b648e8b",
+    "signature-encoding.transparent-1": "df11d889ca170623ce92d0434d817321fe4e998e6232393b57b9de4cebb26ede",
+    "signature-encoding.sapling-spend-0": "44afbd8dc4096e3261bd7336e855544ddcb2486edd457564666fec9349687473",
+    "signature-encoding.sapling-spend-1": "6d901d37bfd85097ab8d2d0f43eec4c35dd3cfb4c34f971d0cc337f6170ba37a",
+    "signature-encoding.sapling-binding": "4b5b1eb8c99f393bc106c783184a99a065b25e8fcc93181337d107a28c0c2e6f",
+    "signature-encoding.orchard-action-0": "6ffa98357c12f92a6acbf3ff5971aa2bf89871d8f2dedf1f222a4c426a34403e",
+    "signature-encoding.orchard-action-1": "ce7ac6dda801fefbd615e1b92ed492f712274764a37ad1997d9f48d89e74d25f",
+    "signature-encoding.orchard-binding": "1ae55bef06381479ef4b1bbde15e4329ca9fd77b053ff7f4990fed13b7e862dd",
+    "signature-encoding.ironwood-action-0": "aca842ebaa39d9f49bf05e6d1fe0bb6d12e7e8ab8dc98cdef68c14fa10df4685",
+    "signature-encoding.ironwood-action-1": "29f5b693b8684016316fd80ddfdc23ccf70548373f42e1db987e063549ba3b44",
+    "signature-encoding.ironwood-binding": "7dad48feace1e72dcd6b4740f6dbe78ce84a833be2bec7d75fc1917d401e44c7",
 }
 
 # Existing Rust S.1–S.7 expectations, checked using the mixed fixture's S.2 input.
 SIGNATURE_EXPECTED = {
-    "transparent-0": "f51121b5ea7771c1a49fa3941388e39ca72263e4db315e7e7ea48e81f1848a60",
-    "transparent-1": "6e336c09121e540955733c1863fe6d970047b952679db17829d1973ab27b5cec",
-    "sapling-spend-0": "7b82e1dd18b9d22eaaece03874549505d05ed5e287c3079051d7b5a352195796",
-    "sapling-spend-1": "9ce05ab2126a442b6b9e03e6f7519592101576e8b1be0c08b54e1660fec0c8cc",
-    "sapling-binding": "abd4ca3eb2351bcefa9228fdebc356b59047fd2df4eb3c26b41714ad31120858",
-    "orchard-action-0": "8db4b203acf315bc15e875c1012b1eaeab103593d61496d5ed7d3a8612a9cd26",
-    "orchard-action-1": "53bb49be18d6c256114946c4d81fc5c9404df05f0b9475cdeba39d225b708dc8",
-    "orchard-binding": "5737927e47911e2fffca2fe5efd83c05b54701dd6e674b37fa9cb19cbb2a2872",
-    "ironwood-action-0": "345240218767a4e18061cdfd5fbcee9418ff37020d8b5e5f0128ff3efb956cfb",
-    "ironwood-action-1": "f5c63d567af76a973106d5972915a955d79af774a2656b7231228131c7704953",
-    "ironwood-binding": "19e7d3e192c0d72d62208cf6b9512d0f9abaab5940e7ad23136dfd56f29bcc9a",
+    "transparent-0": "80b571b2cd049fea9ddc5cd1eed6b5aa176c1ca799546de01bfbf1c688bfdbc1",
+    "transparent-1": "c5fa8751bfa1a77097d1419a949d8aa28c406e08bd446b04e742820f19151e39",
+    "sapling-spend-0": "70e6b071578be0a0dd0b6edfd6af09da548b37790eb543d606e9067ce88bda6e",
+    "sapling-spend-1": "a5717d03998e956683dbffe36e1c143acfa756d160ab82a097264dabd9572b2c",
+    "sapling-binding": "653a4a1ccec4b945698aece9ccf7b334131b79c98346121903b117d8d91a18ac",
+    "orchard-action-0": "91212e2f1dfb3d5ad8552f14eeb3ae50571d4deae5f80052397c78c09c1c6d5a",
+    "orchard-action-1": "512bf896b8798f25a8f65da0144bf3e096a8434021c1785de1cde294a0ea1579",
+    "orchard-binding": "ea9179b67220dfb3a56b9a945b15a26f34f4811be6e284ef76edfa5d0e61a32a",
+    "ironwood-action-0": "95a0738938007080b245fce5d151674e857d956eabc438583ee2787f695e9a40",
+    "ironwood-action-1": "0c06d091db87e4a32c756e8798315063c743ef808a4438f484e0b205f62ed52c",
+    "ironwood-binding": "7d43e50d87196514b0cca032e08ee81a569613c61ce5eea7854afd02c7a17b3f",
 }
 
 # Existing sighash.rs context_tests::v7_null_prevout_commits_input_amounts_and_scripts
@@ -583,7 +595,7 @@ NULL_PREVOUT_EXPECTED = {
     "signature-null-prevout.txid-input": "52382f46b4db411df04ebc78b1f165a189251824ad4a9ddcf8c1e2de852efd4a",
     "signature-null-prevout.amounts": "159131ef4b3c5ecf0a3af9e77cf3413e82d1a8c7316456f76c31228a382420b6",
     "signature-null-prevout.scriptpubkeys": "7483749f88de7959e1b406eb5064410a2324b83bf1f51d17e1cb7e8b5c3038de",
-    "signature-null-prevout.sapling-binding": "d2d686e416018483f5cf1c07a8949cf8e340c9b8d88e90d4c574e767511c627c",
+    "signature-null-prevout.sapling-binding": "5a12d17d9a1e3a9607c997510693dc8aceb63a8882ebeb30ea0a5b7aa561f7dd",
 }
 
 

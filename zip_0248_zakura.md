@@ -37,6 +37,7 @@ The adapter:
   at `0a150a665ae03131999416af4b74490a6a3b7f04`;
 - moves lock time out of the common header and into transparent effecting data,
   after the PQ lists, exactly when transparent inputs exist;
+- includes S.4b, the digest of no spent PQ coins, in every signature digest;
 - uses `ZTxIdHeadersH_v7` and `ZTxIdTranspaH_v7`.
 - translates the scalar coinbase deposit into an empty map when zero, or a
   single deposit into lockbox identifier 0 otherwise; the coinbase hash domain

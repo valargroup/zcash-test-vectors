@@ -41,8 +41,10 @@ generator computes every input's signature digest from the reference txid with
 `zip_0248.py`'s own S.1–S.7. A PQ input's S.7 is P.1–P.8 of zcash/zips#1518: the
 `ZTxPqSigContext_` tag, the input's previous output, the spent coin's value, format,
 scheme and commitment, the input's sequence number and its position among the PQ
-inputs. Labels name `t i` for legacy input i and `pq j` for PQ input j. These digests
-omit S.4b, so they differ from the reference's pinned signature digests.
+inputs. Every digest includes S.4b, the digest of the spent PQ coins. Labels name
+`t i` for legacy input i and `pq j` for PQ input j. Generation checks that these
+digests equal both the reference's pinned legacy and PQ signature digests and its
+oracle's.
 
 The input scripts are fixed bytes, not valid spends. These are digest and encoding
 checks, not signature verification or network compatibility evidence.

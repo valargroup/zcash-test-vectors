@@ -133,7 +133,24 @@ def current_draft_oracle():
             assert all(a < b for a, b in zip(signals[0::2], signals[2::2]))
         return old_hash(b"ZTxIdCoinbasHash", payload)
 
+    def signature_digest(txid, amounts, scripts, t, v, context):
+        # S.4b follows S.4: the digest of the spent PQ coins, of which these vectors
+        # have none.
+        amounts_digest = old_hash(
+            b"ZTxTrAmountsHash", b"".join(struct.pack("<q", a) for a in amounts)
+        )
+        scripts_digest = old_hash(
+            b"ZTxTrScriptsHash", b"".join(oracle.cs(len(s)) + s for s in scripts)
+        )
+        pq_spent = old_hash(b"ZTxPqSpentOutHsh")
+        return old_hash(
+            b"ZcashSigHash_v7_",
+            b"\x00" + txid + amounts_digest + scripts_digest + pq_spent
+            + oracle.cs(t) + oracle.cs(v) + context,
+        )
+
     oracle.parse = parse
+    oracle.signature_digest = signature_digest
     oracle.transparent_effects = transparent
     oracle.transparent_effects_digest = transparent_digest
     oracle.transparent_auth_digest = transparent_auth_digest
