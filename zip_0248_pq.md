@@ -35,5 +35,14 @@ The unit tests also check that `zip_0248.py`'s own transparent digests reproduce
 reference's PQ effects digest, transparent effects digest and transparent authorizing
 data digest for the mixed vector.
 
+Each legacy input spends 1,000 zatoshis locked by `OP_1`. The PQ inputs spend the
+format 0, scheme 1 coins `(700, 0x33…)` and `(800, 0x44…)`, in input order. The
+generator computes every input's signature digest from the reference txid with
+`zip_0248.py`'s own S.1–S.7. A PQ input's S.7 is P.1–P.8 of zcash/zips#1518: the
+`ZTxPqSigContext_` tag, the input's previous output, the spent coin's value, format,
+scheme and commitment, the input's sequence number and its position among the PQ
+inputs. Labels name `t i` for legacy input i and `pq j` for PQ input j. These digests
+omit S.4b, so they differ from the reference's pinned signature digests.
+
 The input scripts are fixed bytes, not valid spends. These are digest and encoding
 checks, not signature verification or network compatibility evidence.

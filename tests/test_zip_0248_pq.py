@@ -19,6 +19,22 @@ class PqCorpusTests(unittest.TestCase):
             self.assertEqual(row[1], vector["tx"].hex())
             self.assertEqual(row[2], vector["txid"].hex())
             self.assertEqual(row[3], vector["auth_digest"].hex())
+            self.assertEqual(row[4], vector["amounts"])
+            self.assertEqual(row[5], [s.hex() for s in vector["script_pubkeys"]])
+            self.assertEqual(row[6], [c.hex() for c in vector["pq_spent_outputs"]])
+            self.assertEqual(row[7], vector["signature_labels"])
+            self.assertEqual(row[8], [d.hex() for d in vector["signature_digests"]])
+
+    def test_every_input_is_signed(self):
+        for vector, (name, legacy_inputs, pq_inputs) in zip(check.corpus(), check.VECTORS):
+            with self.subTest(vector=name):
+                labels = vector["signature_labels"].split(";") if legacy_inputs + pq_inputs else []
+                self.assertEqual(
+                    labels,
+                    [f"t {i}" for i in range(legacy_inputs)]
+                    + [f"pq {j}" for j in range(pq_inputs)],
+                )
+                self.assertEqual(len(vector["signature_digests"]), len(labels))
 
     def test_a_changed_reference_is_refused(self):
         original = Path.read_bytes

@@ -11,6 +11,7 @@ import importlib.util
 from pathlib import Path
 import re
 
+from . import zip_0248
 from .output import render_args, render_tv
 
 ROOT = Path(__file__).resolve().parent / "zip_0248_data"
@@ -19,6 +20,12 @@ REFERENCE_HASHES = {
     "oracle.py": "228a3309b73fa6b7506fd3a0188ee62fa0cfafb56706dbb10d22224cd1aecab2",
     "pq_vectors.rs": "710b66a2104c3d61899475b5809394433561932b2d125315d41c8d9809d0b65f",
 }
+
+# The coins the vectors' inputs spend, as the reference builds them: each legacy input
+# spends 1,000 zatoshis locked by `OP_1`, and the PQ inputs spend these format 0, scheme 1
+# coins in input order.
+LEGACY_COIN = (1_000, b"\x51")
+PQ_COINS = [(700, 0, 1, bytes([0x33]) * 32), (800, 0, 1, bytes([0x44]) * 32)]
 
 # Each vector: its name in `pq_vectors.rs` and how many legacy and PQ inputs it has.
 VECTORS = [
@@ -83,8 +90,33 @@ def corpus():
         )
         if (len(inputs), len(pq)) != (legacy_inputs, pq_inputs):
             raise ValueError(f"{name}: input counts")
-        result.append({"name": name, "tx": tx, "txid": txid, "auth_digest": auth})
+        amounts = [LEGACY_COIN[0]] * legacy_inputs
+        scripts = [LEGACY_COIN[1]] * legacy_inputs
+        coins = PQ_COINS[:pq_inputs]
+        labels, digests = signature_digests(txid, inputs, pq, amounts, scripts, coins)
+        result.append({
+            "name": name, "tx": tx, "txid": txid, "auth_digest": auth,
+            "amounts": amounts, "script_pubkeys": scripts,
+            "pq_spent_outputs": [zip_0248.pq_coin(*coin) for coin in coins],
+            "signature_labels": ";".join(labels), "signature_digests": digests,
+        })
     return result
+
+
+def signature_digests(txid, inputs, pq_inputs, amounts, scripts, coins):
+    """Every input's signature digest, computed by `zip_0248`'s own S.1–S.7 from the
+    reference txid: `t i` for legacy input i, then `pq j` for PQ input j."""
+    contexts = [
+        (f"t {i}", 0, prevout + zip_0248.le(amount, 8, signed=True) + zip_0248.vector(script)
+         + zip_0248.le(seq, 4) + zip_0248.le(i, 2))
+        for i, ((prevout, seq), amount, script) in enumerate(zip(inputs, amounts, scripts))
+    ] + [
+        (f"pq {j}", 0, zip_0248.pq_context(prevout, coin, seq, j))
+        for j, ((prevout, seq), coin) in enumerate(zip(pq_inputs, coins))
+    ]
+    nodes = zip_0248.signature_vectors(txid, amounts, scripts, contexts)
+    labels = [label for label, _, _ in contexts]
+    return labels, [nodes[label] for label in labels]
 
 
 def main():
@@ -97,6 +129,11 @@ def main():
             ("tx", {"rust_type": "&'static [u8]", "bitcoin_flavoured": False}),
             ("txid", "[u8; 32]"),
             ("auth_digest", "[u8; 32]"),
+            ("amounts", "&'static [i64]"),
+            ("script_pubkeys", {"rust_type": "&'static [&'static [u8]]", "bitcoin_flavoured": False}),
+            ("pq_spent_outputs", "&'static [[u8; 42]]"),
+            ("signature_labels", "&'static str"),
+            ("signature_digests", "&'static [[u8; 32]]"),
         ),
         corpus(),
     )

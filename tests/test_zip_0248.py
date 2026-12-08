@@ -114,6 +114,17 @@ class Zip248VectorsTests(unittest.TestCase):
         )
         self.assertEqual(vectors.pq_effects([], []), vectors.h(b"ZTxIdPqTrnspHash", b"\x00\x00"))
 
+    def test_pq_signature_context_layout(self):
+        prevout = vectors.outpoint(5, 6)
+        coin = (700, 0, 1, vectors.repeat(0x33))
+        context = vectors.pq_context(prevout, coin, 7, 1)
+        self.assertEqual(
+            context,
+            b"ZTxPqSigContext_" + prevout + vectors.le(700, 8) + b"\x00\x01"
+            + vectors.repeat(0x33) + vectors.le(7, 4) + b"\x01\x00",
+        )
+        self.assertEqual(len(context), 16 + 36 + 42 + 4 + 2)
+
     def test_pq_auth_digest_follows_the_legacy_inputs(self):
         expected = vectors.h(
             b"ZTxAuthTransHash",

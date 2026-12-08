@@ -295,6 +295,17 @@ def signature_vectors(txid, values, scripts, contexts):
     return nodes
 
 
+def pq_coin(value, fmt, scheme, commitment):
+    """A spent PQ coin as PQ signature contexts encode it: 42 bytes."""
+    return le(value, 8, signed=True) + bytes([fmt, scheme]) + commitment
+
+
+def pq_context(prevout, coin, seq, index):
+    """S.7 for a PQ input, P.1–P.8: the tag, the input's prevout, the spent coin, the
+    input's sequence number and its position among the PQ inputs."""
+    return b"ZTxPqSigContext_" + prevout + pq_coin(*coin) + le(seq, 4) + le(index, 2)
+
+
 def signature_contexts():
     """Exact S.3, S.4, and S.7 inputs from v7_signature_digest_vectors."""
     values = [1000, 2000]
