@@ -1,0 +1,61 @@
+"""Checks the pinned post-quantum (PQ) corpus without building Rust or using the network."""
+
+import json
+from pathlib import Path
+import unittest
+from unittest import mock
+
+from zcash_test_vectors import zip_0248, zip_0248_pq as check
+
+
+class PqCorpusTests(unittest.TestCase):
+    def test_frozen_answers(self):
+        generated = check.corpus()
+        frozen = json.loads((Path(__file__).resolve().parent.parent /
+                            "test-vectors/json/zip_0248_pq.json").read_text())
+        self.assertEqual(len(frozen) - 2, len(check.VECTORS))
+        for row, vector in zip(frozen[2:], generated):
+            self.assertEqual(row[0], vector["name"])
+            self.assertEqual(row[1], vector["tx"].hex())
+            self.assertEqual(row[2], vector["txid"].hex())
+            self.assertEqual(row[3], vector["auth_digest"].hex())
+
+    def test_a_changed_reference_is_refused(self):
+        original = Path.read_bytes
+
+        def changed(path):
+            data = original(path)
+            return data + b"\n" if path.name == "pq_vectors.rs" else data
+
+        with mock.patch.object(Path, "read_bytes", changed):
+            with self.assertRaisesRegex(ValueError, "pq_vectors.rs differs"):
+                check.corpus()
+
+    def test_the_mixed_vector_matches_this_generator(self):
+        """This generator's own transparent digests reproduce the reference oracle's
+        commitments to the mixed vector's PQ lists."""
+        values = check.constants((check.ROOT / "pq/pq_vectors.rs").read_text())
+        pq_inputs = [(zip_0248.outpoint(2, 5), 0xFFFFFFFE), (zip_0248.outpoint(3, 1), 0)]
+        pq_outputs = [(400, 0, 1, zip_0248.repeat(0x11)), (600, 0, 1, zip_0248.repeat(0x22))]
+        self.assertEqual(zip_0248.pq_effects(pq_inputs, pq_outputs).hex(),
+                         values["PQ_EFFECTS_DIGEST"])
+        self.assertEqual(
+            zip_0248.transparent_effects(
+                [(zip_0248.outpoint(1, 0), 0xFFFFFFFF)],
+                [(300, b"\x52"), (200, b"\x53")],
+                2_999_990,
+                pq_inputs=pq_inputs,
+                pq_outputs=pq_outputs,
+            ).hex(),
+            values["TRANSPARENT_EFFECTS_DIGEST"],
+        )
+        self.assertEqual(
+            zip_0248.transparent_auth(
+                [b"\x51"], [bytes.fromhex("02aabb0151"), bytes.fromhex("0151")]
+            ).hex(),
+            values["TRANSPARENT_AUTH_DIGEST"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

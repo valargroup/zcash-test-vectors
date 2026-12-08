@@ -5,6 +5,8 @@ Code to generate test vectors for various parts of Zcash.
 Experimental ZIP 248 fixtures and their pinned draft/provisional identifiers are
 documented in [zip_0248.md](zip_0248.md). The preserved Zakura reference and its
 explicit draft adaptation are documented in [zip_0248_zakura.md](zip_0248_zakura.md).
+The pinned post-quantum transparent corpus is documented in
+[zip_0248_pq.md](zip_0248_pq.md).
 
 The generated test vectors are checked into the repository:
 - `test-vectors/json/`: JSON format.

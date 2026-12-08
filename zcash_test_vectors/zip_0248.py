@@ -16,6 +16,12 @@ SPEC = (
     "https://raw.githubusercontent.com/zcash/zips/"
     "d9a4404fa35331f41c07dba34a0cd7aabad74dc2/zips/zip-0248.rst"
 )
+# The post-quantum (PQ) transparent lists and their digests (T.3.0d, A.1.0c) follow
+# zcash/zips#1518 at this revision.
+PQ_SPEC = (
+    "https://github.com/zcash/zips/blob/"
+    "0a150a665ae03131999416af4b74490a6a3b7f04/zips/zip-0248.rst"
+)
 # Header fields used by the fixtures; the branch ID is a local test identifier.
 VERSION = 0x80000007
 VERSION_GROUP_ID = 0x8787A320
@@ -111,8 +117,26 @@ def outpoint(byte, index):
     return repeat(byte) + le(index, 4)
 
 
-def transparent_effects(inputs, outputs, lock_time=LOCK_TIME):
-    """T.3.0: child digests followed by lock time iff inputs are present."""
+def pq_effects(pq_inputs, pq_outputs):
+    """T.3.0d: the PQ lists exactly as serialized, counts included.
+
+    Each PQ input is (prevout, sequence) and each PQ output is
+    (value, format, scheme, commitment)."""
+    return h(
+        b"ZTxIdPqTrnspHash",
+        compact_size(len(pq_inputs))
+        + b"".join(prevout + le(seq, 4) for prevout, seq in pq_inputs)
+        + compact_size(len(pq_outputs))
+        + b"".join(
+            le(value, 8, signed=True) + bytes([fmt, scheme]) + commitment
+            for value, fmt, scheme, commitment in pq_outputs
+        ),
+    )
+
+
+def transparent_effects(inputs, outputs, lock_time=LOCK_TIME, pq_inputs=(), pq_outputs=()):
+    """T.3.0: child digests, the PQ effects digest, then lock time iff a legacy or PQ
+    input is present."""
     return h(
         b"ZTxIdTranspaH_v7",
         h(b"ZTxIdPrevoutHash", b"".join(prevout for prevout, _ in inputs))
@@ -121,15 +145,22 @@ def transparent_effects(inputs, outputs, lock_time=LOCK_TIME):
             b"ZTxIdOutputsHash",
             b"".join(le(value, 8, signed=True) + vector(script)
                      for value, script in outputs),
-        ) + (le(lock_time, 4) if inputs else b""),
+        )
+        + pq_effects(pq_inputs, pq_outputs)
+        + (le(lock_time, 4) if inputs or pq_inputs else b""),
     )
 
 
-def transparent_auth(scripts):
-    """A.1.0: per-input sighashInfo followed by length-prefixed scriptSig."""
+def transparent_auth(scripts, pq_scripts=()):
+    """A.1.0: per-legacy-input sighashInfo followed by length-prefixed scriptSig, then
+    A.1.0c, the same fields of each PQ input hashed under their own personalization."""
     return h(
         b"ZTxAuthTransHash",
-        b"".join(SIGHASH_INFO + vector(script) for script in scripts),
+        b"".join(SIGHASH_INFO + vector(script) for script in scripts)
+        + h(
+            b"ZTxAuthPqTrnHash",
+            b"".join(SIGHASH_INFO + vector(script) for script in pq_scripts),
+        ),
     )
 
 
@@ -382,6 +413,21 @@ def generate():
            transparent_effects([(outpoint(1, 2), 3)], []), transparent_auth([b"\x61"]))
     bundle("transparent-output-only", 0, 1000,
            transparent_effects([], [(1000, b"\x51")]))
+    # PQ fixtures from transparent_pq_entries_match_independent_digests and
+    # transparent_pq_only_matches_independent_digests: format 0, scheme 1 (Bonsai).
+    pq_inputs = [(outpoint(5, 6), 7), (outpoint(8, 9), 0xFFFFFFFE)]
+    pq_outputs = [(700, 0, 1, repeat(0x33)), (0, 0, 1, repeat(0x44))]
+    bundle("transparent-pq", 0, -1300,
+           transparent_effects([(outpoint(1, 2), 3)], [(1000, b"\x51\x52")],
+                               lock_time=2_999_990,
+                               pq_inputs=pq_inputs, pq_outputs=pq_outputs),
+           transparent_auth([b"\x51"], [b"\x71\x72", b"\x73"]))
+    fixtures["transparent-pq"]["pq-effects"] = pq_effects(pq_inputs, pq_outputs)
+    bundle("transparent-pq-only", 0, 500,
+           transparent_effects([], [], lock_time=2_999_990,
+                               pq_inputs=pq_inputs[:1], pq_outputs=pq_outputs[:1]),
+           transparent_auth([], [b"\x71\x72"]))
+    fixtures["empty-pq-lists"] = {"pq-effects": pq_effects([], [])}
     fixtures["multi-bundle"] = transaction(
         [(0, 0, -1000), (2, 0, -1), (3, 0, 1), (5, 0, -1)],
         [
@@ -439,10 +485,10 @@ EXPECTED = {
     "empty.txid": "f5c2c389316041cfaf3ea6b7ef9c81eb216f896ad8ac52d4e7db08b1a4dfd2ef",
     "empty.auth": "d3a128d379cd32a6ec49acb8e5da337ed38e80c068fa0e33e4baf2786867241a",
     "fee.txid": "c122b4de56d3d5b252a7f08b3e159b831f40aee146ce641578f284ed460ce45e",
-    "transparent.effects-leaf": "ad5fc0c55d81cdeef97bf22ec4902a4f3687eb2122c4fb1016fa0888142e7c7a",
-    "transparent.auth-leaf": "39c5b754b5ea79a3c9f982923b10240a128f7bd04e5c2a76c1dc4a857ea6b417",
-    "transparent.txid": "5ec3fa5f36b308ea26bd0b3dbe5a1d9caf94e66c2ccdac05d0b1d51f925afe99",
-    "transparent.auth": "77868f75aa62e6f7e0e9e736000bc9ab8483bd202ff4e6728bd4a99cc6ea0041",
+    "transparent.effects-leaf": "02745bd587eb61c26a06dbabc36091862210ae2659a8c8baa1444d0b76dac389",
+    "transparent.auth-leaf": "35d4b1a137e4450e4c0c80b3088e2c3faca8bfcbcbca380bb305898e7853b31c",
+    "transparent.txid": "923e9149629f42825e2bf7df538b8aa61b6816e8515b938bb5b730f11301dd41",
+    "transparent.auth": "7bffa41df7c1633d2bd47db7bf76872ab656cbe3227b3635b0196a84ef036e88",
     "sapling.effects-leaf": "16a3caaed6dfd7632ded63cb25e46c1d03ee5ac04839e47c402097dbde20e063",
     "sapling.auth-leaf": "5a94a38f38984169af8bf7379e580376b76ad791917dc46fcc92c893d738aca6",
     "sapling.spends": "c1402185efee34caedd8e93cb2194686cd7b1e4373499257c7b8a74f85e5f381",
@@ -474,49 +520,59 @@ PREIMAGE_EXPECTED = {
     "sapling-spend-only.auth": "687e3af27cf0e631c16fd141f085c1c0e858dfa756b5d199d982641caf11b728",
     "sapling-output-only.txid": "0ff08b64de3c254fd6545f30d7e73baf97f1c72ee47e5b93a8353e3e25df9262",
     "sapling-output-only.auth": "ff39305034f480f5ee7a145fee3b5b590ab9d65ca0ed09f0dfe0b4227483aa53",
-    "transparent-input-only.txid": "b69a012d76fb7aec173c378b5fb7c9a65e5f64144faad68159cac096fcb1a1c3",
-    "transparent-input-only.auth": "4e04a439f3dc90ab8e1eefd7df9e8f3239a8b415276c8bb03dbd3743b5cdef01",
-    "transparent-output-only.txid": "09e36aef49cf6abeaaa51568a267895f7a761d094b790064a1dc9c278efe0568",
+    "transparent-input-only.txid": "172067182fb1208ce86579b96a64256c2f8b41fd3c48d45ca9a294a2cf3f0960",
+    "transparent-input-only.auth": "7ae8ca23121283304bbe0f3a0b45e6837045518f04f185192807833ae00fa04d",
+    "transparent-output-only.txid": "0067178252b60e993d411ea9bbcc2dbc0915f324443b1395221273c0cd613c8e",
     "transparent-output-only.auth": "d3a128d379cd32a6ec49acb8e5da337ed38e80c068fa0e33e4baf2786867241a",
-    "multi-bundle.txid": "aba7bd8945474b135c0658b8c4b65a59b18de23338ea10cdf2f48d8f2778e880",
-    "multi-bundle.auth": "1fe422a25a96ecdb839683316f76ef1bf73dd9c5f9e0465b653bd86f3ed0f215",
+    "multi-bundle.txid": "ffada85b2084545b63ca8fa402bc81933b90b043997fc1dbd05ca1c05f90fa7d",
+    "multi-bundle.auth": "634a2eccb48cfd2992cf12a1ff6c4e77983fa9e025bd81c12ff9ec1af889a5bd",
+    "empty-pq-lists.pq-effects": "454212529eb8d49edf5fe3c9fcb451054459502ccf3f5b9cc94a9129ddb33740",
+    "transparent-pq.pq-effects": "4b1b095792af73002dfa239d9943e806a3e8ac9de36d1142dc60968a42573ebd",
+    "transparent-pq.effects-leaf": "666b0bcac903d0a7cf6af1e56beb1b01824bdbdaff5ea3c9d6cc9e096b2f943a",
+    "transparent-pq.auth-leaf": "f7861df671baae074dab23bcb01ab0b22acf1817102a82b112167c6ed7297799",
+    "transparent-pq.txid": "40956947001cfe0546e34f3d889a124fa318b06b193ca54315936f29027b5447",
+    "transparent-pq.auth": "8028651138d97cd5d512801bc369dcbacc3063ed03b59c29e1d42d2afa33d18c",
+    "transparent-pq-only.effects-leaf": "8e0d71e43ad998b79ddcf6ed45393ebd326ac6e3c3783284f7dd1e161b5ac5d9",
+    "transparent-pq-only.auth-leaf": "c301bef1e8bd2b6d90dc7a4320d58ebd93a1ea1a69619664256e2e096d43704a",
+    "transparent-pq-only.txid": "0fc73cfffea6597083bb746bb6ef17d14aea2c4a475d99a5fa7a620e100d2b44",
+    "transparent-pq-only.auth": "32165153e9db3357ae72be34f9f6151df761ed236bc702d5539d6078628dadb3",
     "signature-no-inputs.sapling-binding": "3a45b4ca0592fc9f7b65151b4521f67cba6c7949408d3f547220acdaf892a3c7",
     "signature-no-inputs.ironwood-binding": "138d5de580d974f32ba38f358f9c708f45502fb1a575a7d23107e7a827dcf5a0",
-    "signature-encoding.transparent-0": "22d8ac704f851ba2cc8d0caf20bc7ceca1be2845144d7439f9cc01c2034a78c6",
-    "signature-encoding.transparent-1": "3fb9ffefff40d59a84b75b72dc901a2b915a6f244da45c0bfebcab7fc9777cce",
-    "signature-encoding.sapling-spend-0": "fdc12e5bf180d241155e6fc1a986c912c4e1e495a5fab04a9b1ac9c43a77da5f",
-    "signature-encoding.sapling-spend-1": "0c7ac35ae4c3875eea7349f9a1978fd4a4bf36508d7c44d03cff66008bfca214",
-    "signature-encoding.sapling-binding": "c271d1792b1ea55d97b0a37b1b364d6e61c1b50e7fd0bf00ad5ec44dba8ca516",
-    "signature-encoding.orchard-action-0": "8f0734ee9c376c6c8c22ce97cb6f5fc12675dd3f839b9c22476e83f445b0bd0c",
-    "signature-encoding.orchard-action-1": "0ecbb444ab9074cc024b607f4277cebe816666d81c405401367a87b68cfa553a",
-    "signature-encoding.orchard-binding": "10085a8c9eef603c5e9696bf77d4364d8070f6c85e9392f6450fedc060cdbe32",
-    "signature-encoding.ironwood-action-0": "4feb7a351504953615fff6bfc7a5d92d739099f9b57273578caf29a05154de7d",
-    "signature-encoding.ironwood-action-1": "4bd32b4675a73aa7eef273673362053bdfbd07d4ba5eb1faf2f146ba336a5462",
-    "signature-encoding.ironwood-binding": "68121c9352f9bdedc6f30426c61b1c24708fd035699a608c031eae3ab511dce5",
+    "signature-encoding.transparent-0": "3695f961745adaf82f0b0dfc4b9c282ae2148d27a43ad63003f488225effbd40",
+    "signature-encoding.transparent-1": "4082105cfc1eda3f23acd7b2c54ce84d1159c032ce7ba7c409176558b0f824cb",
+    "signature-encoding.sapling-spend-0": "85f7fc6007537274b51b00f2aaa6887fde964b58ee279a73d5c89bf2ebb755c2",
+    "signature-encoding.sapling-spend-1": "ec81091021f9fa2ffc10b6d3194078419fe756774dab1bb37899d1a6c137498f",
+    "signature-encoding.sapling-binding": "6b8fde01db6dabf35c9f21c0762fc0f8f0e363a64ebee1474b2a780f6eb64428",
+    "signature-encoding.orchard-action-0": "1bb8456767f3082088a66ade45a2e76c8d33b3c71ada36c558db4e66e086f3dc",
+    "signature-encoding.orchard-action-1": "9f3697450a503ca8fa095f5aab370b63f34e32217853b946887e6bd8d4854f08",
+    "signature-encoding.orchard-binding": "63050956ed2a310720ab963435975bdd0173d73ea0990742b56f3c499539614b",
+    "signature-encoding.ironwood-action-0": "8726de9136e40158f6776819c9eb46ea85948ae1c4626cf7bb35dd7573c7aed7",
+    "signature-encoding.ironwood-action-1": "640314dac2b57459e621cf16c08b333650193ddee0c73f3f79285bf8292761b5",
+    "signature-encoding.ironwood-binding": "ca47f2a2b638fb271a83332df29857ffd419c93bf63247c44240bef2614e3e18",
 }
 
 # Existing Rust S.1–S.7 expectations, checked using the mixed fixture's S.2 input.
 SIGNATURE_EXPECTED = {
-    "transparent-0": "28ea9424aebc5a2b8f3e91dfd626800a44d0ba541d96ae5f49d120f30c451997",
-    "transparent-1": "b9b9fce070690ba295903da4a2c96d3046015c8f1b80810bf1c457658653710b",
-    "sapling-spend-0": "3e6d9bfdfb212d57d987cdb3b235508a61dff6e361b0702136279acc54297247",
-    "sapling-spend-1": "422c06f73d8e60d35771609e7731669e23b2d99c6f6519a6d168a0fc4b4d22bf",
-    "sapling-binding": "817699d5574c2dd819d4103e8626679042a71e10cfa4755f42ed9c8a7aa1e3bf",
-    "orchard-action-0": "39a2c742e4c9094ea205d829bf5b100b95b0b0062c164f96d1462c0e48f1df09",
-    "orchard-action-1": "b3464a5239316f9bc59b46e4b789e2305d0934ff9e2472eeb3e88f20d141cb4b",
-    "orchard-binding": "bc924b0498f557165250d4cd25bac825dbd7c0ad0035b7e08f7d040a49bdfe61",
-    "ironwood-action-0": "a58b5cbf4c754f28607d9eef163b3267a6ccbd19d45fd99f83a45d57ba99b041",
-    "ironwood-action-1": "93a027d76328cfcb6ba91a7afc47f363bfea5cf45313ee0d8648136b5e639475",
-    "ironwood-binding": "b3ec63e8304bab21214baa567eb617c409070e09dfef812503a5540c3488c3f6",
+    "transparent-0": "f51121b5ea7771c1a49fa3941388e39ca72263e4db315e7e7ea48e81f1848a60",
+    "transparent-1": "6e336c09121e540955733c1863fe6d970047b952679db17829d1973ab27b5cec",
+    "sapling-spend-0": "7b82e1dd18b9d22eaaece03874549505d05ed5e287c3079051d7b5a352195796",
+    "sapling-spend-1": "9ce05ab2126a442b6b9e03e6f7519592101576e8b1be0c08b54e1660fec0c8cc",
+    "sapling-binding": "abd4ca3eb2351bcefa9228fdebc356b59047fd2df4eb3c26b41714ad31120858",
+    "orchard-action-0": "8db4b203acf315bc15e875c1012b1eaeab103593d61496d5ed7d3a8612a9cd26",
+    "orchard-action-1": "53bb49be18d6c256114946c4d81fc5c9404df05f0b9475cdeba39d225b708dc8",
+    "orchard-binding": "5737927e47911e2fffca2fe5efd83c05b54701dd6e674b37fa9cb19cbb2a2872",
+    "ironwood-action-0": "345240218767a4e18061cdfd5fbcee9418ff37020d8b5e5f0128ff3efb956cfb",
+    "ironwood-action-1": "f5c63d567af76a973106d5972915a955d79af774a2656b7231228131c7704953",
+    "ironwood-binding": "19e7d3e192c0d72d62208cf6b9512d0f9abaab5940e7ad23136dfd56f29bcc9a",
 }
 
 # Existing sighash.rs context_tests::v7_null_prevout_commits_input_amounts_and_scripts
 # expectations; S.2 is recomputed from the explicit envelope, not supplied.
 NULL_PREVOUT_EXPECTED = {
-    "signature-null-prevout.txid-input": "35cb2b241ef0685d59ad40e7afb2f1fb0032a33daa4e7c7fdd5c4b26d69b587a",
+    "signature-null-prevout.txid-input": "52382f46b4db411df04ebc78b1f165a189251824ad4a9ddcf8c1e2de852efd4a",
     "signature-null-prevout.amounts": "159131ef4b3c5ecf0a3af9e77cf3413e82d1a8c7316456f76c31228a382420b6",
     "signature-null-prevout.scriptpubkeys": "7483749f88de7959e1b406eb5064410a2324b83bf1f51d17e1cb7e8b5c3038de",
-    "signature-null-prevout.sapling-binding": "f55a13d94e5709c427ace0d9890f310f03571626a46e322e54cce0793db29ffa",
+    "signature-null-prevout.sapling-binding": "d2d686e416018483f5cf1c07a8949cf8e340c9b8d88e90d4c574e767511c627c",
 }
 
 

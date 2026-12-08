@@ -17,6 +17,9 @@ REFERENCE_HASHES = {
 # Local NU8 fixture identifiers, not protocol assignments.
 VERSION_GROUP_ID = 0x8787A320
 BRANCH_ID = 0xFFFFFFFB
+# The current draft always encodes pq_in_count and pq_out_count. The adapted vectors
+# carry no post-quantum (PQ) inputs or outputs, so both counts are zero.
+EMPTY_PQ_LISTS = b"\x00\x00"
 
 
 def load_oracle():
@@ -39,13 +42,17 @@ def encode(oracle, header, deltas, effects, auths):
 
 
 def bridge(oracle, tx):
-    """Adapt identifiers, lock time, and the scalar deferred-pool deposit."""
+    """Adapt identifiers, the empty PQ lists, lock time, and the scalar deferred-pool
+    deposit."""
     header, _, deltas, effects, auths = oracle.parse(tx)
     version, _, _, lock_time, expiry = struct.unpack("<IIIII", header)
     adapted = []
     for t, v, payload in effects:
-        if t == 0 and oracle.transparent_effects(payload)[0]:
-            payload += struct.pack("<I", lock_time)
+        if t == 0:
+            has_inputs = bool(oracle.transparent_effects(payload)[0])
+            payload += EMPTY_PQ_LISTS
+            if has_inputs:
+                payload += struct.pack("<I", lock_time)
         if t == 1:
             value = struct.unpack("<Q", payload[12:20])[0]
             deposits = oracle.cs(1) + oracle.cs(0) + struct.pack("<Q", value) if value else oracle.cs(0)
@@ -71,15 +78,34 @@ def current_draft_oracle():
 
     def transparent(payload):
         n_inputs = oracle.R(payload).cs()
-        return old_transparent(payload[:-4] if n_inputs else payload)
+        end = len(payload) - (4 if n_inputs else 0)
+        if payload[end - len(EMPTY_PQ_LISTS):end] != EMPTY_PQ_LISTS:
+            raise ValueError("an adapted vector has PQ inputs or outputs")
+        return old_transparent(payload[:end - len(EMPTY_PQ_LISTS)])
 
     def transparent_digest(payload):
         inputs, outputs = transparent(payload)
         prevouts = old_hash(b"ZTxIdPrevoutHash", b"".join(p for p, _ in inputs))
         sequences = old_hash(b"ZTxIdSequencHash", b"".join(struct.pack("<I", s) for _, s in inputs))
         outputs = old_hash(b"ZTxIdOutputsHash", b"".join(outputs))
+        pq_effects = old_hash(b"ZTxIdPqTrnspHash", EMPTY_PQ_LISTS)
         lock_time = payload[-4:] if inputs else b""
-        return old_hash(b"ZTxIdTranspaH_v7", prevouts + sequences + outputs + lock_time)
+        return old_hash(
+            b"ZTxIdTranspaH_v7", prevouts + sequences + outputs + pq_effects + lock_time
+        )
+
+    def transparent_auth_digest(payload, n_inputs, variant0_only):
+        # A.1.0c: the auth digest of the (empty) PQ inputs follows the legacy inputs.
+        r = oracle.R(payload)
+        parts = []
+        for _ in range(n_inputs):
+            info = oracle.sighash_info(r, variant0_only)
+            script = r.take(r.cs())
+            parts.append(info + oracle.cs(len(script)) + script)
+        r.done()
+        return old_hash(
+            b"ZTxAuthTransHash", b"".join(parts) + old_hash(b"ZTxAuthPqTrnHash")
+        )
 
     def hash_current(person, data=b""):
         if person == b"ZTxIdHeadersHash":
@@ -110,6 +136,7 @@ def current_draft_oracle():
     oracle.parse = parse
     oracle.transparent_effects = transparent
     oracle.transparent_effects_digest = transparent_digest
+    oracle.transparent_auth_digest = transparent_auth_digest
     oracle.coinbase_effects_digest = coinbase_digest
     oracle.H = hash_current
     return oracle

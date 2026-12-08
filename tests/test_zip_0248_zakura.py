@@ -24,7 +24,7 @@ class ZakuraInteroperabilityTests(unittest.TestCase):
             self.assertEqual(row[5], vector["signature_labels"])
             self.assertEqual(row[6], [d.hex() for d in vector["signature_digests"]])
 
-    def test_bridge_moves_lock_time_only_for_transparent_inputs(self):
+    def test_bridge_adds_empty_pq_lists_and_moves_lock_time_only_for_inputs(self):
         source = check.load_oracle()
         current = check.current_draft_oracle()
         vectors = source.read_vectors(str(check.ROOT / "zakura/vectors.rs"))
@@ -44,8 +44,11 @@ class ZakuraInteroperabilityTests(unittest.TestCase):
                     value = int.from_bytes(old[12:20], "little")
                     deposits = b"\x01\x00" + old[12:20] if value else b"\x00"
                     self.assertEqual(new, old[:12] + deposits + old[20:])
+                elif kind == 0:
+                    lock_time = old_header[12:16] if has_inputs else b""
+                    self.assertEqual(new, old + check.EMPTY_PQ_LISTS + lock_time)
                 else:
-                    self.assertEqual(new, old + old_header[12:16] if has_inputs else old)
+                    self.assertEqual(new, old)
 
 
 if __name__ == "__main__":

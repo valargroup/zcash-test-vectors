@@ -85,6 +85,7 @@ class Zip248VectorsTests(unittest.TestCase):
             vectors.h(b"ZTxIdPrevoutHash", prevout)
             + vectors.h(b"ZTxIdSequencHash", vectors.le(sequence, 4))
             + vectors.h(b"ZTxIdOutputsHash", vectors.le(1000, 8) + b"\x01\x51")
+            + vectors.h(b"ZTxIdPqTrnspHash", b"\x00\x00")
             + vectors.le(lock_time, 4),
         )
         self.assertEqual(vectors.transparent_effects(inputs, outputs, lock_time), expected)
@@ -92,6 +93,40 @@ class Zip248VectorsTests(unittest.TestCase):
         self.assertEqual(
             vectors.transparent_effects([], outputs, lock_time),
             vectors.transparent_effects([], outputs, 0),
+        )
+        # A PQ input alone also commits the lock time.
+        pq_inputs = [(vectors.outpoint(5, 6), 7)]
+        self.assertNotEqual(
+            vectors.transparent_effects([], [], lock_time, pq_inputs=pq_inputs),
+            vectors.transparent_effects([], [], 0, pq_inputs=pq_inputs),
+        )
+
+    def test_pq_effects_hash_the_serialized_lists(self):
+        prevout = vectors.outpoint(5, 6)
+        commitment = vectors.repeat(0x33)
+        serialized = (
+            b"\x01" + prevout + vectors.le(7, 4)
+            + b"\x01" + vectors.le(700, 8) + b"\x00\x01" + commitment
+        )
+        self.assertEqual(
+            vectors.pq_effects([(prevout, 7)], [(700, 0, 1, commitment)]),
+            vectors.h(b"ZTxIdPqTrnspHash", serialized),
+        )
+        self.assertEqual(vectors.pq_effects([], []), vectors.h(b"ZTxIdPqTrnspHash", b"\x00\x00"))
+
+    def test_pq_auth_digest_follows_the_legacy_inputs(self):
+        expected = vectors.h(
+            b"ZTxAuthTransHash",
+            vectors.SIGHASH_INFO + b"\x01\x51"
+            + vectors.h(b"ZTxAuthPqTrnHash", vectors.SIGHASH_INFO + b"\x01\x71"),
+        )
+        self.assertEqual(vectors.transparent_auth([b"\x51"], [b"\x71"]), expected)
+        self.assertEqual(
+            vectors.transparent_auth([b"\x51"]),
+            vectors.h(
+                b"ZTxAuthTransHash",
+                vectors.SIGHASH_INFO + b"\x01\x51" + vectors.h(b"ZTxAuthPqTrnHash"),
+            ),
         )
 
     def test_named_mismatch_is_not_an_assert(self):
@@ -101,7 +136,7 @@ class Zip248VectorsTests(unittest.TestCase):
 
     def test_named_output_inventory(self):
         nodes = vectors.checked_nodes(vectors.generate())
-        self.assertEqual(len(nodes), 151)
+        self.assertEqual(len(nodes), 169)
         self.assertEqual(len({node["name"] for node in nodes}), len(nodes))
         self.assertTrue(all(len(node["digest"]) == vectors.HASH_SIZE for node in nodes))
         frozen = json.loads((Path(vectors.__file__).parent.parent /

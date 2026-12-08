@@ -31,8 +31,12 @@ The adapter:
 
 - substitutes the assigned ZIP 248 version-group ID `0x8787A320` and local
   test branch ID `0xfffffffb`;
-- moves lock time out of the common header and into transparent effecting data
-  exactly when transparent inputs exist;
+- appends empty post-quantum (PQ) input and output lists (two zero counts) to
+  transparent effecting data, and commits their digest (`ZTxIdPqTrnspHash`) and the
+  digest of no PQ authorizing data (`ZTxAuthPqTrnHash`), following zcash/zips#1518
+  at `0a150a665ae03131999416af4b74490a6a3b7f04`;
+- moves lock time out of the common header and into transparent effecting data,
+  after the PQ lists, exactly when transparent inputs exist;
 - uses `ZTxIdHeadersH_v7` and `ZTxIdTranspaH_v7`.
 - translates the scalar coinbase deposit into an empty map when zero, or a
   single deposit into lockbox identifier 0 otherwise; the coinbase hash domain

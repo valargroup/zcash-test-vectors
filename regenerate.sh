@@ -64,6 +64,7 @@ case "$2" in
         zip_0244
         zip_0248
         zip_0248_zakura
+        zip_0248_pq
         zip_0316
         zip_0320)
     ;;
